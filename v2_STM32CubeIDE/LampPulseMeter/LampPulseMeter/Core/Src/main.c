@@ -45,93 +45,20 @@
 I2C_HandleTypeDef hi2c1;
 
 /* USER CODE BEGIN PV */
-static const uint32_t AVG_FILTER_VALUE = 20000U;
-static const float FREQ_COEF = 3.5714F;
-static const uint32_t ADC_MAX_GAIN_CONTROL_TOP = 3000U;
-static const uint32_t ADC_MAX_GAIN_CONTROL_BOT = 1000U;
 
-static uint32_t gain_level = 0U;
-static uint32_t adc_threshold_min = 1000U;
-static uint32_t adc_threshold_max = 3000U;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
 void SystemClock_Config(void);
-static void MX_ADC1_Init(void);
 static void MX_GPIO_Init(void);
 static void MX_I2C1_Init(void);
 /* USER CODE BEGIN PFP */
-static uint32_t ReadADC(void);
-static void SetGainLevel(uint32_t level);
-static void GainDecrease(void);
-static void GainIncrease(void);
 
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
-static uint32_t ReadADC(void)
-{
-  ADC1->CR2 |= ADC_CR2_SWSTART;
-  while ((ADC1->SR & ADC_SR_EOC) == 0U)
-  {
-  }
-  return (uint32_t)ADC1->DR;
-}
 
-static void SetGainLevel(uint32_t level)
-{
-  GPIO_InitTypeDef gpio_init = {0};
-
-  gpio_init.Pin = GPIO_PIN_1 | GPIO_PIN_2 | GPIO_PIN_3 | GPIO_PIN_4;
-  gpio_init.Mode = GPIO_MODE_INPUT;
-  gpio_init.Pull = GPIO_NOPULL;
-  gpio_init.Speed = GPIO_SPEED_FREQ_LOW;
-  HAL_GPIO_Init(GPIOA, &gpio_init);
-
-  if (level > 0U)
-  {
-    gpio_init.Pin = GPIO_PIN_1;
-    gpio_init.Mode = GPIO_MODE_INPUT;
-    gpio_init.Pull = GPIO_PULLDOWN;
-    HAL_GPIO_Init(GPIOA, &gpio_init);
-  }
-  if (level > 1U)
-  {
-    gpio_init.Pin = GPIO_PIN_2;
-    HAL_GPIO_Init(GPIOA, &gpio_init);
-  }
-  if (level > 2U)
-  {
-    gpio_init.Pin = GPIO_PIN_3;
-    HAL_GPIO_Init(GPIOA, &gpio_init);
-  }
-  if (level > 3U)
-  {
-    gpio_init.Pin = GPIO_PIN_4;
-    HAL_GPIO_Init(GPIOA, &gpio_init);
-  }
-
-  gain_level = level;
-}
-
-static void GainDecrease(void)
-{
-  HAL_Delay(100);
-  if (gain_level < 4U)
-  {
-    SetGainLevel(gain_level + 1U);
-  }
-}
-
-static void GainIncrease(void)
-{
-  HAL_Delay(100);
-  if (gain_level > 0U)
-  {
-    SetGainLevel(gain_level - 1U);
-  }
-}
 /* USER CODE END 0 */
 
 /**
@@ -164,17 +91,9 @@ int main(void)
   /* Initialize all configured peripherals */
   MX_GPIO_Init();
   MX_I2C1_Init();
-  MX_ADC1_Init();
   /* USER CODE BEGIN 2 */
 
   HAL_Delay(100);
-
-  ADC1->CR2 |= ADC_CR2_CAL;
-  while ((ADC1->CR2 & ADC_CR2_CAL) != 0U)
-  {
-  }
-
-  SetGainLevel(0U);
 
   if (OLED_Init(&hi2c1) == 0)
   {
@@ -186,9 +105,19 @@ int main(void)
   }
 
   OLED_Clear(0);
+
   FontSet(Segoe_UI_Rus_12);
-  OLED_DrawStr("LampPulseMeter", 0, 0, 1);
+
+  OLED_DrawStr("Hello", 0, 0, 1);
+  OLED_DrawStr("OLED 0.96", 0, 20, 1);
+
+  char text[32];
+  sprintf(text, "Test: %d", 1234);
+  OLED_DrawStr(text, 0, 40, 1);
+
   OLED_UpdateScreen();
+
+
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -198,70 +127,6 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-    uint32_t adc_min = 4096U;
-    uint32_t adc_max = 0U;
-    uint32_t frequency_counter = 0U;
-    uint32_t sine_upper_level = 0U;
-
-    for (uint32_t i = 0U; i < AVG_FILTER_VALUE; i++)
-    {
-      uint32_t adc_value = ReadADC();
-
-      if (adc_value < adc_min)
-      {
-        adc_min = adc_value;
-      }
-      if (adc_value > adc_max)
-      {
-        adc_max = adc_value;
-      }
-
-      if ((adc_value < adc_threshold_min) && sine_upper_level)
-      {
-        sine_upper_level = 0U;
-        frequency_counter++;
-      }
-      if ((adc_value > adc_threshold_max) && !sine_upper_level)
-      {
-        sine_upper_level = 1U;
-        frequency_counter++;
-      }
-    }
-
-    if (adc_max > adc_min)
-    {
-      adc_threshold_min = adc_min + ((adc_max - adc_min) / 3U);
-      adc_threshold_max = adc_max - ((adc_max - adc_min) / 3U);
-    }
-
-    uint32_t pulse_percent = adc_max ? (((adc_max - adc_min) * 100U) / adc_max) : 0U;
-    uint32_t frequency = (uint32_t)(frequency_counter * FREQ_COEF);
-
-    char text[32];
-    OLED_Clear(0);
-
-    snprintf(text, sizeof(text), "%lu%%", pulse_percent);
-    OLED_DrawStr(text, 0, 0, 1);
-
-    snprintf(text, sizeof(text), "Yark: %lu", adc_max);
-    OLED_DrawStr(text, 0, 16, 1);
-
-    snprintf(text, sizeof(text), "%lu Hz", frequency);
-    OLED_DrawStr(text, 0, 32, 1);
-
-    snprintf(text, sizeof(text), "AGC: %lu", gain_level);
-    OLED_DrawStr(text, 0, 48, 1);
-
-    OLED_UpdateScreen();
-
-    if (adc_max > ADC_MAX_GAIN_CONTROL_TOP)
-    {
-      GainDecrease();
-    }
-    if (adc_max < ADC_MAX_GAIN_CONTROL_BOT)
-    {
-      GainIncrease();
-    }
   }
   /* USER CODE END 3 */
 }
@@ -307,19 +172,6 @@ void SystemClock_Config(void)
   * @param None
   * @retval None
   */
-static void MX_ADC1_Init(void)
-{
-  __HAL_RCC_ADC1_CLK_ENABLE();
-
-  ADC1->CR1 = 0U;
-  ADC1->CR2 = ADC_CR2_ADON;
-  ADC1->SMPR2 &= ~(0x7U << 0);
-  ADC1->SMPR2 |= 0x2U << 0;
-  ADC1->SQR1 &= ~ADC_SQR1_L;
-  ADC1->SQR3 = 0U;
-
-}
-
 static void MX_I2C1_Init(void)
 {
 
@@ -361,16 +213,7 @@ static void MX_GPIO_Init(void)
   /* USER CODE END MX_GPIO_Init_1 */
 
   /* GPIO Ports Clock Enable */
-  __HAL_RCC_GPIOA_CLK_ENABLE();
   __HAL_RCC_GPIOB_CLK_ENABLE();
-
-  GPIO_InitTypeDef GPIO_InitStruct = {0};
-
-  GPIO_InitStruct.Pin = GPIO_PIN_0;
-  GPIO_InitStruct.Mode = GPIO_MODE_ANALOG;
-  HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
-
-  SetGainLevel(0U);
 
   /* USER CODE BEGIN MX_GPIO_Init_2 */
 
