@@ -56,8 +56,8 @@ enum
 
 static const uint32_t SAMPLE_WINDOW_MS = 90U;
 static const uint32_t DISPLAY_UPDATE_MS = 200U;
-static const uint32_t SCOPE_SAMPLE_COUNT = 64U;
-static const uint32_t SCOPE_WINDOW_US = 20000U;
+static const uint32_t SCOPE_SAMPLE_COUNT = 21U;
+static const uint32_t SCOPE_WINDOW_MS = 20U;
 static const uint8_t SCOPE_LEFT_X = 96U;
 static const uint8_t SCOPE_RIGHT_X = 127U;
 static const uint8_t SCOPE_ZERO_X = 111U;
@@ -229,10 +229,6 @@ static void init(void)
 {
   HAL_Delay(100U);
 
-  CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
-  DWT->CYCCNT = 0U;
-  DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
-
   if (HAL_ADCEx_Calibration_Start(&hadc1) != HAL_OK)
   {
     StopWithError(APP_ERROR_ADC_CALIBRATION);
@@ -271,8 +267,7 @@ static void loop(void)
   uint32_t sine_upper_level = 0U;
   uint16_t scope_samples[SCOPE_SAMPLE_COUNT];
   uint32_t scope_sample_index = 0U;
-  uint32_t scope_start_cycles = DWT->CYCCNT;
-  uint32_t scope_window_cycles = (SystemCoreClock * SCOPE_WINDOW_US) / 1000000U;
+  uint32_t scope_start_ms = HAL_GetTick();
 
   do
   {
@@ -298,9 +293,9 @@ static void loop(void)
       frequency_counter++;
     }
 
-    uint32_t scope_elapsed_cycles = DWT->CYCCNT - scope_start_cycles;
+    uint32_t scope_elapsed_ms = HAL_GetTick() - scope_start_ms;
     while (scope_sample_index < SCOPE_SAMPLE_COUNT &&
-        scope_elapsed_cycles >= (scope_window_cycles * scope_sample_index) / (SCOPE_SAMPLE_COUNT - 1U))
+        scope_elapsed_ms >= (SCOPE_WINDOW_MS * scope_sample_index) / (SCOPE_SAMPLE_COUNT - 1U))
     {
       scope_samples[scope_sample_index] = (uint16_t)adc_value;
       scope_sample_index++;
