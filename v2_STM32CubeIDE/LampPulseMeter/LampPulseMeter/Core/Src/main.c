@@ -164,6 +164,8 @@ static void StopWithError(uint32_t error_code)
 
 static void init(void)
 {
+  HAL_Delay(100U);
+
   if (HAL_ADCEx_Calibration_Start(&hadc1) != HAL_OK)
   {
     StopWithError(APP_ERROR_ADC_CALIBRATION);
@@ -171,7 +173,16 @@ static void init(void)
 
   SetGainLevel(0U);
 
-  if (OLED_Init(&hi2c1) == 0U)
+  uint8_t oled_ready = 0U;
+  for (uint32_t attempt = 0U; attempt < 5U && oled_ready == 0U; attempt++)
+  {
+    oled_ready = OLED_Init(&hi2c1);
+    if (oled_ready == 0U)
+    {
+      HAL_Delay(100U);
+    }
+  }
+  if (oled_ready == 0U)
   {
     StopWithError(APP_ERROR_OLED_NOT_FOUND);
   }
