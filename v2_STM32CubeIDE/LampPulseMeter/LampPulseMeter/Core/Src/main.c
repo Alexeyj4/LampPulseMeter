@@ -47,6 +47,13 @@ ADC_HandleTypeDef hadc1;
 I2C_HandleTypeDef hi2c1;
 
 /* USER CODE BEGIN PV */
+enum
+{
+  APP_ERROR_ADC_CALIBRATION = 1U,
+  APP_ERROR_OLED_NOT_FOUND = 2U,
+  APP_ERROR_ADC_CONVERSION = 3U
+};
+
 static const uint32_t AVG_FILTER_VALUE = 20000U;
 static const float FREQ_COEF = 3.5714F;
 static const uint32_t ADC_MAX_GAIN_CONTROL_TOP = 3000U;
@@ -55,6 +62,7 @@ static const uint32_t ADC_MAX_GAIN_CONTROL_BOT = 1000U;
 static uint32_t gain_level = 0U;
 static uint32_t adc_threshold_min = 1000U;
 static uint32_t adc_threshold_max = 3000U;
+static volatile uint32_t app_error_code = 0U;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -63,10 +71,13 @@ static void MX_GPIO_Init(void);
 static void MX_I2C1_Init(void);
 static void MX_ADC1_Init(void);
 /* USER CODE BEGIN PFP */
+static void init(void);
+static void loop(void);
 static uint32_t ReadADC(void);
 static void SetGainLevel(uint32_t level);
 static void GainDecrease(void);
 static void GainIncrease(void);
+static void StopWithError(uint32_t error_code);
 
 /* USER CODE END PFP */
 
@@ -74,11 +85,23 @@ static void GainIncrease(void);
 /* USER CODE BEGIN 0 */
 static uint32_t ReadADC(void)
 {
-  ADC1->CR2 |= ADC_CR2_SWSTART;
-  while ((ADC1->SR & ADC_SR_EOC) == 0U)
+  if (HAL_ADC_Start(&hadc1) != HAL_OK)
   {
+    StopWithError(APP_ERROR_ADC_CONVERSION);
   }
-  return (uint32_t)ADC1->DR;
+
+  if (HAL_ADC_PollForConversion(&hadc1, 10U) != HAL_OK)
+  {
+    (void)HAL_ADC_Stop(&hadc1);
+    StopWithError(APP_ERROR_ADC_CONVERSION);
+  }
+
+  uint32_t value = HAL_ADC_GetValue(&hadc1);
+  if (HAL_ADC_Stop(&hadc1) != HAL_OK)
+  {
+    StopWithError(APP_ERROR_ADC_CONVERSION);
+  }
+  return value;
 }
 
 static void SetGainLevel(uint32_t level)
@@ -134,6 +157,100 @@ static void GainIncrease(void)
     SetGainLevel(gain_level - 1U);
   }
 }
+
+static void StopWithError(uint32_t error_code)
+{
+  app_error_code = error_code;
+  Error_Handler();
+}
+
+static void init(void)
+{
+  if (HAL_ADCEx_Calibration_Start(&hadc1) != HAL_OK)
+  {
+    StopWithError(APP_ERROR_ADC_CALIBRATION);
+  }
+
+  SetGainLevel(0U);
+
+  if (OLED_Init(&hi2c1) == 0U)
+  {
+    StopWithError(APP_ERROR_OLED_NOT_FOUND);
+  }
+
+  OLED_Clear(0U);
+  FontSet(Segoe_UI_Rus_12);
+  OLED_DrawStr("LampPulseMeter", 0U, 0U, 1U);
+  OLED_UpdateScreen();
+}
+
+static void loop(void)
+{
+  uint32_t adc_min = 4096U;
+  uint32_t adc_max = 0U;
+  uint32_t frequency_counter = 0U;
+  uint32_t sine_upper_level = 0U;
+
+  for (uint32_t i = 0U; i < AVG_FILTER_VALUE; i++)
+  {
+    uint32_t adc_value = ReadADC();
+
+    if (adc_value < adc_min)
+    {
+      adc_min = adc_value;
+    }
+    if (adc_value > adc_max)
+    {
+      adc_max = adc_value;
+    }
+
+    if ((adc_value < adc_threshold_min) && sine_upper_level)
+    {
+      sine_upper_level = 0U;
+      frequency_counter++;
+    }
+    if ((adc_value > adc_threshold_max) && !sine_upper_level)
+    {
+      sine_upper_level = 1U;
+      frequency_counter++;
+    }
+  }
+
+  if (adc_max > adc_min)
+  {
+    adc_threshold_min = adc_min + ((adc_max - adc_min) / 3U);
+    adc_threshold_max = adc_max - ((adc_max - adc_min) / 3U);
+  }
+
+  uint32_t pulse_percent = adc_max ? (((adc_max - adc_min) * 100U) / adc_max) : 0U;
+  uint32_t frequency = (uint32_t)(frequency_counter * FREQ_COEF);
+
+  char text[32];
+  OLED_Clear(0U);
+
+  snprintf(text, sizeof(text), "%lu%%", pulse_percent);
+  OLED_DrawStr(text, 0U, 0U, 1U);
+
+  snprintf(text, sizeof(text), "Yark: %lu", adc_max);
+  OLED_DrawStr(text, 0U, 16U, 1U);
+
+  snprintf(text, sizeof(text), "%lu Hz", frequency);
+  OLED_DrawStr(text, 0U, 32U, 1U);
+
+  snprintf(text, sizeof(text), "AGC: %lu", gain_level);
+  OLED_DrawStr(text, 0U, 48U, 1U);
+
+  OLED_UpdateScreen();
+
+  if (adc_max > ADC_MAX_GAIN_CONTROL_TOP)
+  {
+    GainDecrease();
+  }
+  if (adc_max < ADC_MAX_GAIN_CONTROL_BOT)
+  {
+    GainIncrease();
+  }
+}
 /* USER CODE END 0 */
 
 /**
@@ -169,28 +286,7 @@ int main(void)
   MX_ADC1_Init();
   /* USER CODE BEGIN 2 */
 
-  HAL_Delay(100);
-
-  ADC1->CR2 |= ADC_CR2_CAL;
-  while ((ADC1->CR2 & ADC_CR2_CAL) != 0U)
-  {
-  }
-
-  SetGainLevel(0U);
-
-  if (OLED_Init(&hi2c1) == 0)
-  {
-      // Дисплей не найден по I2C
-      while (1)
-      {
-          HAL_Delay(100);
-      }
-  }
-
-  OLED_Clear(0);
-  FontSet(Segoe_UI_Rus_12);
-  OLED_DrawStr("LampPulseMeter", 0, 0, 1);
-  OLED_UpdateScreen();
+  init();
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -200,70 +296,7 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-    uint32_t adc_min = 4096U;
-    uint32_t adc_max = 0U;
-    uint32_t frequency_counter = 0U;
-    uint32_t sine_upper_level = 0U;
-
-    for (uint32_t i = 0U; i < AVG_FILTER_VALUE; i++)
-    {
-      uint32_t adc_value = ReadADC();
-
-      if (adc_value < adc_min)
-      {
-        adc_min = adc_value;
-      }
-      if (adc_value > adc_max)
-      {
-        adc_max = adc_value;
-      }
-
-      if ((adc_value < adc_threshold_min) && sine_upper_level)
-      {
-        sine_upper_level = 0U;
-        frequency_counter++;
-      }
-      if ((adc_value > adc_threshold_max) && !sine_upper_level)
-      {
-        sine_upper_level = 1U;
-        frequency_counter++;
-      }
-    }
-
-    if (adc_max > adc_min)
-    {
-      adc_threshold_min = adc_min + ((adc_max - adc_min) / 3U);
-      adc_threshold_max = adc_max - ((adc_max - adc_min) / 3U);
-    }
-
-    uint32_t pulse_percent = adc_max ? (((adc_max - adc_min) * 100U) / adc_max) : 0U;
-    uint32_t frequency = (uint32_t)(frequency_counter * FREQ_COEF);
-
-    char text[32];
-    OLED_Clear(0);
-
-    snprintf(text, sizeof(text), "%lu%%", pulse_percent);
-    OLED_DrawStr(text, 0, 0, 1);
-
-    snprintf(text, sizeof(text), "Yark: %lu", adc_max);
-    OLED_DrawStr(text, 0, 16, 1);
-
-    snprintf(text, sizeof(text), "%lu Hz", frequency);
-    OLED_DrawStr(text, 0, 32, 1);
-
-    snprintf(text, sizeof(text), "AGC: %lu", gain_level);
-    OLED_DrawStr(text, 0, 48, 1);
-
-    OLED_UpdateScreen();
-
-    if (adc_max > ADC_MAX_GAIN_CONTROL_TOP)
-    {
-      GainDecrease();
-    }
-    if (adc_max < ADC_MAX_GAIN_CONTROL_BOT)
-    {
-      GainIncrease();
-    }
+    loop();
   }
   /* USER CODE END 3 */
 }
@@ -337,6 +370,15 @@ static void MX_ADC1_Init(void)
   hadc1.Init.DataAlign = ADC_DATAALIGN_RIGHT;
   hadc1.Init.NbrOfConversion = 1;
   if (HAL_ADC_Init(&hadc1) != HAL_OK)
+  {
+    Error_Handler();
+  }
+
+  ADC_ChannelConfTypeDef channel_config = {0};
+  channel_config.Channel = ADC_CHANNEL_0;
+  channel_config.Rank = ADC_REGULAR_RANK_1;
+  channel_config.SamplingTime = ADC_SAMPLETIME_239CYCLES_5;
+  if (HAL_ADC_ConfigChannel(&hadc1, &channel_config) != HAL_OK)
   {
     Error_Handler();
   }
