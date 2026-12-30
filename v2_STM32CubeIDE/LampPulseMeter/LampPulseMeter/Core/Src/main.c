@@ -61,6 +61,8 @@ static const uint32_t SCOPE_WINDOW_US = 20000U;
 static const uint8_t SCOPE_LEFT_X = 96U;
 static const uint8_t SCOPE_RIGHT_X = 127U;
 static const uint8_t SCOPE_ZERO_X = 111U;
+static const uint32_t MIN_GAIN_LEVEL = 1U;
+static const uint32_t MIN_FLICKER_AMPLITUDE = 20U;
 static const uint32_t ADC_MAX_GAIN_CONTROL_TOP = 3000U;
 static const uint32_t ADC_MAX_GAIN_CONTROL_BOT = 1000U;
 
@@ -156,7 +158,7 @@ static void GainDecrease(void)
 
 static void GainIncrease(void)
 {
-  if (gain_level > 0U)
+  if (gain_level > MIN_GAIN_LEVEL)
   {
     SetGainLevel(gain_level - 1U);
   }
@@ -238,7 +240,7 @@ static void init(void)
     StopWithError(APP_ERROR_ADC_CALIBRATION);
   }
 
-  SetGainLevel(0U);
+  SetGainLevel(MIN_GAIN_LEVEL);
 
   uint8_t oled_ready = 0U;
   for (uint32_t attempt = 0U; attempt < 5U && oled_ready == 0U; attempt++)
@@ -315,8 +317,11 @@ static void loop(void)
     adc_threshold_max = adc_max - ((adc_max - adc_min) / 3U);
   }
 
-  uint32_t pulse_percent = adc_max ? (((adc_max - adc_min) * 100U) / adc_max) : 0U;
-  uint32_t frequency = sample_time_ms
+  uint32_t adc_amplitude = adc_max - adc_min;
+  uint32_t pulse_percent = (adc_max != 0U && adc_amplitude >= MIN_FLICKER_AMPLITUDE)
+      ? (adc_amplitude * 100U) / adc_max
+      : 0U;
+  uint32_t frequency = (adc_amplitude >= MIN_FLICKER_AMPLITUDE && sample_time_ms)
       ? (frequency_counter * 500U) / sample_time_ms
       : 0U;
 
