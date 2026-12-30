@@ -56,6 +56,11 @@ enum
 
 static const uint32_t SAMPLE_WINDOW_MS = 90U;
 static const uint32_t DISPLAY_UPDATE_MS = 200U;
+static const uint32_t SCOPE_SAMPLE_COUNT = 64U;
+static const uint32_t SCOPE_WINDOW_US = 20000U;
+static const uint8_t SCOPE_LEFT_X = 96U;
+static const uint8_t SCOPE_RIGHT_X = 127U;
+static const uint8_t SCOPE_ZERO_X = 111U;
 static const uint32_t MIN_GAIN_LEVEL = 1U;
 static const uint32_t MIN_FLICKER_AMPLITUDE = 20U;
 static const uint32_t ADC_MAX_GAIN_CONTROL_TOP = 3000U;
@@ -80,6 +85,7 @@ static void SetGainLevel(uint32_t level);
 static void GainDecrease(void);
 static void GainIncrease(void);
 static void StopWithError(uint32_t error_code);
+static void DrawScope(const uint16_t *samples);
 
 /* USER CODE END PFP */
 
@@ -164,9 +170,70 @@ static void StopWithError(uint32_t error_code)
   Error_Handler();
 }
 
+static void DrawScope(const uint16_t *samples)
+{
+  uint16_t scope_min = UINT16_MAX;
+  uint16_t scope_max = 0U;
+
+  for (uint32_t i = 0U; i < SCOPE_SAMPLE_COUNT; i++)
+  {
+    if (samples[i] < scope_min)
+    {
+      scope_min = samples[i];
+    }
+    if (samples[i] > scope_max)
+    {
+      scope_max = samples[i];
+    }
+  }
+
+  uint32_t scope_amplitude = (uint32_t)scope_max - scope_min;
+  int32_t zero_level = ((int32_t)scope_max + scope_min) / 2;
+  uint32_t horizontal_span = SCOPE_ZERO_X - SCOPE_LEFT_X;
+
+  OLED_DrawVLine(SCOPE_ZERO_X, 0U, OLED_HEIGHT);
+
+  int16_t previous_x = SCOPE_ZERO_X;
+  for (uint32_t i = 0U; i < SCOPE_SAMPLE_COUNT; i++)
+  {
+    int32_t delta = (int32_t)samples[i] - zero_level;
+    int16_t x = SCOPE_ZERO_X;
+    if (scope_amplitude > 0U)
+    {
+      x = (int16_t)(SCOPE_ZERO_X +
+          (delta * (int32_t)horizontal_span * 2) / (int32_t)scope_amplitude);
+    }
+
+    if (x < (int16_t)SCOPE_LEFT_X)
+    {
+      x = SCOPE_LEFT_X;
+    }
+    else if (x > (int16_t)SCOPE_RIGHT_X)
+    {
+      x = SCOPE_RIGHT_X;
+    }
+
+    uint8_t y = (uint8_t)((i * (OLED_HEIGHT - 1U)) / (SCOPE_SAMPLE_COUNT - 1U));
+    if (i > 0U)
+    {
+      uint8_t previous_y = (uint8_t)(((i - 1U) * (OLED_HEIGHT - 1U)) / (SCOPE_SAMPLE_COUNT - 1U));
+      OLED_DrawLine(previous_x, previous_y, x, y);
+    }
+    else
+    {
+      OLED_DrawPixel((uint8_t)x, y);
+    }
+    previous_x = x;
+  }
+}
+
 static void init(void)
 {
   HAL_Delay(100U);
+
+  CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+  DWT->CYCCNT = 0U;
+  DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
 
   if (HAL_ADCEx_Calibration_Start(&hadc1) != HAL_OK)
   {
@@ -204,6 +271,10 @@ static void loop(void)
   uint32_t adc_max = 0U;
   uint32_t frequency_counter = 0U;
   uint32_t sine_upper_level = 0U;
+  uint16_t scope_samples[SCOPE_SAMPLE_COUNT];
+  uint32_t scope_sample_index = 0U;
+  uint32_t scope_start_cycles = DWT->CYCCNT;
+  uint32_t scope_window_cycles = (SystemCoreClock * SCOPE_WINDOW_US) / 1000000U;
 
   do
   {
@@ -227,6 +298,14 @@ static void loop(void)
     {
       sine_upper_level = 1U;
       frequency_counter++;
+    }
+
+    uint32_t scope_elapsed_cycles = DWT->CYCCNT - scope_start_cycles;
+    while (scope_sample_index < SCOPE_SAMPLE_COUNT &&
+        scope_elapsed_cycles >= (scope_window_cycles * scope_sample_index) / (SCOPE_SAMPLE_COUNT - 1U))
+    {
+      scope_samples[scope_sample_index] = (uint16_t)adc_value;
+      scope_sample_index++;
     }
   }
   while ((HAL_GetTick() - sample_start) < SAMPLE_WINDOW_MS);
@@ -261,6 +340,7 @@ static void loop(void)
   snprintf(text, sizeof(text), "AGC: %lu", gain_level);
   OLED_DrawStr(text, 0U, 42U, 1U);
 
+  DrawScope(scope_samples);
   OLED_UpdateScreen();
 
   if (adc_max > ADC_MAX_GAIN_CONTROL_TOP)
