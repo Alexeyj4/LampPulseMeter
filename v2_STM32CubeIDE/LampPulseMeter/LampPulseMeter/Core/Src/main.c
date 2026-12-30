@@ -54,8 +54,8 @@ enum
   APP_ERROR_ADC_CONVERSION = 3U
 };
 
-static const uint32_t AVG_FILTER_VALUE = 20000U;
-static const float FREQ_COEF = 3.5714F;
+static const uint32_t SAMPLE_WINDOW_MS = 90U;
+static const uint32_t DISPLAY_UPDATE_MS = 200U;
 static const uint32_t ADC_MAX_GAIN_CONTROL_TOP = 3000U;
 static const uint32_t ADC_MAX_GAIN_CONTROL_BOT = 1000U;
 
@@ -142,7 +142,6 @@ static void SetGainLevel(uint32_t level)
 
 static void GainDecrease(void)
 {
-  HAL_Delay(100);
   if (gain_level < 4U)
   {
     SetGainLevel(gain_level + 1U);
@@ -151,7 +150,6 @@ static void GainDecrease(void)
 
 static void GainIncrease(void)
 {
-  HAL_Delay(100);
   if (gain_level > 0U)
   {
     SetGainLevel(gain_level - 1U);
@@ -179,19 +177,22 @@ static void init(void)
   }
 
   OLED_Clear(0U);
-  FontSet(Segoe_UI_Rus_12);
+  FontSet(Segoe_UI_Eng_12);
   OLED_DrawStr("LampPulseMeter", 0U, 0U, 1U);
   OLED_UpdateScreen();
+  FontSet(Segoe_UI_Eng_10);
 }
 
 static void loop(void)
 {
+  uint32_t frame_start = HAL_GetTick();
+  uint32_t sample_start = frame_start;
   uint32_t adc_min = 4096U;
   uint32_t adc_max = 0U;
   uint32_t frequency_counter = 0U;
   uint32_t sine_upper_level = 0U;
 
-  for (uint32_t i = 0U; i < AVG_FILTER_VALUE; i++)
+  do
   {
     uint32_t adc_value = ReadADC();
 
@@ -215,7 +216,9 @@ static void loop(void)
       frequency_counter++;
     }
   }
+  while ((HAL_GetTick() - sample_start) < SAMPLE_WINDOW_MS);
 
+  uint32_t sample_time_ms = HAL_GetTick() - sample_start;
   if (adc_max > adc_min)
   {
     adc_threshold_min = adc_min + ((adc_max - adc_min) / 3U);
@@ -223,22 +226,24 @@ static void loop(void)
   }
 
   uint32_t pulse_percent = adc_max ? (((adc_max - adc_min) * 100U) / adc_max) : 0U;
-  uint32_t frequency = (uint32_t)(frequency_counter * FREQ_COEF);
+  uint32_t frequency = sample_time_ms
+      ? (frequency_counter * 500U) / sample_time_ms
+      : 0U;
 
   char text[32];
   OLED_Clear(0U);
 
-  snprintf(text, sizeof(text), "%lu%%", pulse_percent);
+  snprintf(text, sizeof(text), "Flicker: %lu%%", pulse_percent);
   OLED_DrawStr(text, 0U, 0U, 1U);
 
-  snprintf(text, sizeof(text), "Yark: %lu", adc_max);
-  OLED_DrawStr(text, 0U, 16U, 1U);
+  snprintf(text, sizeof(text), "Light: %lu", adc_max);
+  OLED_DrawStr(text, 0U, 14U, 1U);
 
-  snprintf(text, sizeof(text), "%lu Hz", frequency);
-  OLED_DrawStr(text, 0U, 32U, 1U);
+  snprintf(text, sizeof(text), "Freq: %lu Hz", frequency);
+  OLED_DrawStr(text, 0U, 28U, 1U);
 
   snprintf(text, sizeof(text), "AGC: %lu", gain_level);
-  OLED_DrawStr(text, 0U, 48U, 1U);
+  OLED_DrawStr(text, 0U, 42U, 1U);
 
   OLED_UpdateScreen();
 
@@ -249,6 +254,12 @@ static void loop(void)
   if (adc_max < ADC_MAX_GAIN_CONTROL_BOT)
   {
     GainIncrease();
+  }
+
+  uint32_t frame_time_ms = HAL_GetTick() - frame_start;
+  if (frame_time_ms < DISPLAY_UPDATE_MS)
+  {
+    HAL_Delay(DISPLAY_UPDATE_MS - frame_time_ms);
   }
 }
 /* USER CODE END 0 */
@@ -404,7 +415,7 @@ static void MX_I2C1_Init(void)
 
   /* USER CODE END I2C1_Init 1 */
   hi2c1.Instance = I2C1;
-  hi2c1.Init.ClockSpeed = 100000;
+  hi2c1.Init.ClockSpeed = 400000;
   hi2c1.Init.DutyCycle = I2C_DUTYCYCLE_2;
   hi2c1.Init.OwnAddress1 = 0;
   hi2c1.Init.AddressingMode = I2C_ADDRESSINGMODE_7BIT;
